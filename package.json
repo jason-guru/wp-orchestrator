@@ -1,0 +1,13 @@
+{
+  "name": "wp-orchestrator",
+  "description": "Build WordPress sites locally with AI coding agents (Claude Code, Codex), Docker and Playwright.",
+  "license": "Apache-2.0",
+  "private": true,
+  "scripts": {
+    "qa": "playwright test",
+    "qa:report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.0"
+  }
+}

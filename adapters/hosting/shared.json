@@ -1,0 +1,11 @@
+{
+  "name": "shared",
+  "title": "Other shared hosting (e.g. Hostinger)",
+  "methods": [
+    "provider-tool",
+    "migration-plugin",
+    "portable-package",
+    "manual"
+  ],
+  "automation": "Guided only; provider tools are not automated."
+}

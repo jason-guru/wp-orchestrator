@@ -1,0 +1,15 @@
+{
+  "name": "gutenberg",
+  "title": "Block editor (core)",
+  "distribution": "core",
+  "install": {},
+  "detect": [],
+  "capabilities": {
+    "wp_cli_content": true,
+    "export": "Pages/patterns are post content: portable with the database",
+    "programmatic_layouts": "Block markup and patterns from theme or plugin code"
+  },
+  "unsupported": [],
+  "facts_verified": false,
+  "verify_note": "Facts are a starting point, not verified for any specific release: check the vendor's current documentation, changelog and licence before relying on them."
+}

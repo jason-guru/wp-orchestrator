@@ -1,0 +1,214 @@
+# End-to-end suite. Test-only: no deployment, no secrets.
+# `smoke` always builds the stack and tests a throwaway stock WordPress site (ci-demo), so the toolkit is
+# covered even when projects/ is empty. `e2e` tests your own portfolio projects under projects/; private
+# client projects (clients/) are Git-ignored and rejected by scripts/ci-affected-sites.py and ci-e2e.sh.
+#
+# Which sites run (scripts/ci-affected-sites.py):
+#   push / pull_request  -> only sites whose projects/<slug>/ files changed; all sites when shared
+#                           infrastructure (docker/, config/, wpctl, compose, Playwright, npm) changed
+#   weekly schedule      -> all sites (catches breakage from rolling WordPress/PHP/MySQL image tags)
+#   manual run           -> all sites, or the slugs given in the "sites" input
+# A site takes part when projects/<slug>/ has seed/seed.sh and playwright.config.js (docs/workflow.md).
+name: E2E
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'projects/**'
+      - '!projects/*/brief.md'
+      - '!projects/*/plan.md'
+      - '!projects/*/content.md'
+      - '!projects/*/design.md'
+      - '!projects/*/review.md'
+      - '!projects/*/handoff.md'
+      - 'docker/**'
+      - 'config/**'
+      - '.dockerignore'
+      - 'wpctl'
+      - 'orchestrator/**'
+      - 'compose.local.yml'
+      - 'playwright.config.js'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tests/browser/**'
+      - 'scripts/ci-affected-sites.py'
+      - 'scripts/ci-e2e.sh'
+      - '.github/workflows/e2e.yml'
+  pull_request:
+    paths:
+      - 'projects/**'
+      - '!projects/*/brief.md'
+      - '!projects/*/plan.md'
+      - '!projects/*/content.md'
+      - '!projects/*/design.md'
+      - '!projects/*/review.md'
+      - '!projects/*/handoff.md'
+      - 'docker/**'
+      - 'config/**'
+      - '.dockerignore'
+      - 'wpctl'
+      - 'orchestrator/**'
+      - 'compose.local.yml'
+      - 'playwright.config.js'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tests/browser/**'
+      - 'scripts/ci-affected-sites.py'
+      - 'scripts/ci-e2e.sh'
+      - '.github/workflows/e2e.yml'
+  schedule:
+    - cron: '17 6 * * 1'   # Mondays 06:17 UTC: full run of every site
+  workflow_dispatch:
+    inputs:
+      sites:
+        description: 'Sites to test: "all" or space-separated slugs'
+        required: false
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Select sites
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sites: ${{ steps.select.outputs.sites }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # needed to diff against the push/PR base
+
+      - id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          REQUESTED: ${{ inputs.sites }}
+        run: |
+          sites=$(python3 scripts/ci-affected-sites.py --event "$EVENT" --base "$BASE" --head "$HEAD_SHA" --sites "$REQUESTED")
+          echo "sites=$sites" >> "$GITHUB_OUTPUT"
+          echo "### E2E sites: ${sites:-none (no site-affecting changes)}" >> "$GITHUB_STEP_SUMMARY"
+
+  smoke:
+    name: Build stack, test a stock site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install test dependencies
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Resolve ci-demo.localhost for Node request APIs
+        run: echo "127.0.0.1 ci-demo.localhost" | sudo tee -a /etc/hosts
+
+      - name: Start local stack (wpctl verifies a local Docker endpoint)
+        run: |
+          docker context show
+          ./wpctl init
+          ./wpctl up
+          ./wpctl status
+
+      - name: Create a stock site and run the smoke suite
+        run: |
+          ./wpctl create ci-demo
+          ./wpctl wp ci-demo core verify-checksums
+          SITE_URL=$(./wpctl url ci-demo) npx playwright test --reporter=line
+
+      - name: PHP errors in container logs
+        if: always()
+        run: |
+          docker compose --project-name wp-portfolio-local --env-file .env.local -f compose.local.yml logs php > "$RUNNER_TEMP/php.log" 2>&1 || true
+          if grep -E 'PHP (Warning|Notice|Fatal|Deprecated|Parse)' "$RUNNER_TEMP/php.log"; then
+            echo '::error::PHP warnings or errors were logged'; exit 1
+          fi
+
+      - name: Container logs on failure
+        if: failure()
+        run: docker compose --project-name wp-portfolio-local --env-file .env.local -f compose.local.yml logs --tail 300
+
+  e2e:
+    name: Build stack, test sites
+    needs: plan
+    if: needs.plan.outputs.sites != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SITES: ${{ needs.plan.outputs.sites }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install test dependencies
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Resolve <slug>.localhost for Node request APIs
+        run: for s in $SITES; do echo "127.0.0.1 $s.localhost" | sudo tee -a /etc/hosts; done
+
+      - name: Refuse confidential paths in the checkout
+        run: |
+          for d in clients private bundles backups commercial-assets; do
+            [ ! -e "$d" ] || { echo "::error::$d/ must never be in the repository"; exit 1; }
+          done
+
+      - name: Start local stack (wpctl verifies a local Docker endpoint)
+        run: |
+          docker context show
+          ./wpctl init
+          ./wpctl up
+          ./wpctl status
+
+      - name: Create, seed and test each site
+        # Unquoted on purpose: one argument per slug (slugs are validated by both scripts).
+        run: scripts/ci-e2e.sh $SITES
+
+      - name: PHP errors in container logs
+        if: always()
+        run: |
+          docker compose --project-name wp-portfolio-local --env-file .env.local -f compose.local.yml logs php > "$RUNNER_TEMP/php.log" 2>&1 || true
+          if grep -E 'PHP (Warning|Notice|Fatal|Deprecated|Parse)' "$RUNNER_TEMP/php.log"; then
+            echo '::error::PHP warnings or errors were logged'; exit 1
+          fi
+
+      - name: Container logs on failure
+        if: failure()
+        run: docker compose --project-name wp-portfolio-local --env-file .env.local -f compose.local.yml logs --tail 300
+
+      # Reports contain screenshots/traces of fictional portfolio pages only (projects/ is the only workspace
+      # here). Never upload private/, clients/, state/, bundles/ or .env.local.
+      - name: Upload Playwright reports
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: playwright-reports
+          path: |
+            projects/*/playwright-report/
+            projects/*/test-results/
+            playwright-report/
+            test-results/
+            !**/*.env*
+            !private/
+            !clients/
+            !state/
+          retention-days: 7
+          if-no-files-found: ignore

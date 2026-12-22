@@ -1,0 +1,11 @@
+{
+  "name": "managed",
+  "title": "Managed WordPress hosting",
+  "methods": [
+    "provider-tool",
+    "migration-plugin",
+    "portable-package",
+    "ssh-wpcli"
+  ],
+  "automation": "Guided only. Prefer the provider's documented migration tool. No provider API integration is implemented."
+}

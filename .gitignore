@@ -1,0 +1,30 @@
+# Confidential and runtime material: never tracked by this repository.
+/clients/
+/private/
+/bundles/
+/backups/
+/state/
+/generated/
+/commercial-assets/
+
+# Environment files hold local secrets or server addresses; only examples are tracked.
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Dependencies and test output (screenshots/traces may show client pages).
+**/node_modules/
+**/playwright-report/
+**/test-results/
+
+# Database dumps and archives.
+*.sql
+*.sql.gz
+*.tar.gz
+
+__pycache__/
+*.pyc
+.DS_Store
+.claude/settings.local.json
+.codex/config.local.toml

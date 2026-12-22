@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wp-orchestrator.invalid/schemas/whm-deployment/1.0/requirements.schema.json",
+  "title": "Runtime requirements 1.0 (requirements.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "php", "database"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "php": {
+      "type": "object", "additionalProperties": false, "required": ["version"],
+      "properties": {
+        "version": {"$ref": "common.schema.json#/$defs/version_constraint"},
+        "extensions": {"type": "array", "maxItems": 60, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-zA-Z0-9_]{1,40}$"}},
+        "memory_limit_mb": {"type": "integer", "minimum": 32, "maximum": 1024}
+      }
+    },
+    "database": {
+      "type": "object", "additionalProperties": false, "required": ["engine"],
+      "properties": {
+        "engine": {"type": "string", "enum": ["mysql", "mariadb", "any"]},
+        "version": {"$ref": "common.schema.json#/$defs/version_constraint"},
+        "charset": {"type": "string", "enum": ["utf8mb4", "utf8"]}
+      }
+    },
+    "wordpress": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"version": {"$ref": "common.schema.json#/$defs/version"}}
+    },
+    "disk_mb": {"type": "integer", "minimum": 0, "maximum": 1000000}
+  }
+}

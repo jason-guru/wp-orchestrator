@@ -1,0 +1,50 @@
+services:
+  php:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        # Defaults reproduce the v0.2 stack exactly; wpctl sets these for PHP compatibility stacks.
+        PHP_VERSION: ${WP_PHP_VERSION:-8.5}
+    environment:
+      FPM_MAX_PROCESSES: '6'
+    volumes:
+      - sites:/srv/wp/sites
+      - pools:/srv/wp/pools
+      - sockets:/srv/wp/run
+    # Same capability set as production, so missing capabilities fail locally first.
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, SETGID, SETUID, KILL]
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run ./wpctl init first}
+    volumes:
+      - mysql:/var/lib/mysql
+    healthcheck:
+      # Ping over TCP, not the socket: on first start the image runs a temporary init server with
+      # networking disabled, then restarts. A socket ping would report healthy during that window.
+      test: [CMD-SHELL, 'mysqladmin ping -h 127.0.0.1 --protocol=tcp --silent']
+      start_period: 60s
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  nginx:
+    image: nginx:stable-bookworm
+    ports:
+      - '127.0.0.1:${WP_HTTP_PORT:-8088}:80'
+    volumes:
+      - sites:/srv/wp/sites:ro
+      - sockets:/srv/wp/run:ro
+      - ./config/nginx.local.conf:/etc/nginx/nginx.conf:ro
+      - ./generated/${WP_STACK:-local}:/etc/nginx/conf.d:ro
+    depends_on: [php]
+volumes:
+  sites:
+  pools:
+  sockets:
+  mysql:

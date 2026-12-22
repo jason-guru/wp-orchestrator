@@ -1,0 +1,15 @@
+{
+  "status": "success",
+  "protocol_version": "1.0",
+  "command": "deploy",
+  "site": "aurora-bakery",
+  "url": "https://aurora-bakery.example.com",
+  "classification": "portfolio",
+  "mode": "fresh",
+  "ssl": "active",
+  "dns": "resolved",
+  "health_check": "passed",
+  "deployment_id": "dep-20261201-0001",
+  "backup_id": null,
+  "warnings": []
+}

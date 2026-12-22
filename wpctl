@@ -1,0 +1,574 @@
+#!/usr/bin/env python3
+"""wpctl: WP Orchestrator CLI. Local WordPress development with AI coding agents.
+
+Every command takes an arbitrary <site-slug>; nothing here knows any particular website.
+`migrate apply` changes a live client host and needs the human operator (typed confirmation on the
+terminal + passphrase-protected key).
+Exit codes: 0 ok, 1 error, 2 usage, 3 validation, 4 not found, 5 conflict, 6 authorization required,
+8 infrastructure, 10 manual action required. --json prints one JSON object.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from orchestrator import VERSION, handover, ids, migration, projects, protocol  # noqa: E402
+from orchestrator import runtime, sensitive, sshclient, state, themes  # noqa: E402
+from orchestrator.errors import (ConflictError, InfrastructureError, NotFoundError, UsageError,  # noqa: E402
+                                 ValidationError, WpoError)
+from orchestrator.runtime import Workspace, nginx_config, source_url_ok  # noqa: E402,F401  (v0.2 API)
+
+
+# ---------------------------------------------------------------- v0.2 helpers kept for compatibility
+
+def die(msg):
+    raise SystemExit(msg)
+
+
+def slug_ok(s):
+    if not re.fullmatch(r'[a-z][a-z0-9-]{0,23}', s or ''):
+        die('Invalid slug (lowercase letters, digits, hyphens; max 24).')
+    return s
+
+
+def domain_ok(d):
+    if len(d) > 253 or not re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}', d):
+        die('Use a lower-case DNS hostname, without a scheme or port.')
+    return d
+
+
+def code_archive(path, fileobj):
+    return themes.code_tarball(Path(path), fileobj)
+
+
+# ---------------------------------------------------------------- helpers
+
+class Ctx:
+    def __init__(self, args):
+        self.args = args
+        self.json = getattr(args, 'json', False)
+
+    def out(self, *a):
+        print(*a, file=sys.stderr if self.json else sys.stdout, flush=True)
+
+
+def project_and_ws(slug, *, mutate=False):
+    project = projects.resolve(ROOT, slug)
+    if mutate:
+        state.check_claim(ROOT, slug)
+    return project, Workspace(ROOT, php=project.php_runtime)
+
+
+def require_running(ws):
+    if not ws.running():
+        raise InfrastructureError(f'The PHP {ws.php} stack is not running: ./wpctl up' +
+                                  ('' if ws.php == '8.5' else f' --php {ws.php}'), code='stack_down')
+
+
+def record_dependency(project, dep, ctx):
+    if project.legacy:
+        ctx.out(f'note: {project.slug} has no project.json; dependency not recorded: {dep}')
+        return
+    deps = [d for d in project.dependencies if not (d.get('type') == dep['type'] and d.get('slug') == dep['slug'])]
+    deps.append(dep)
+    project.data['dependencies'] = sorted(deps, key=lambda d: (d['type'], d['slug']))
+    project.save()
+
+
+def install_zip(ws, project, zip_path, ctx, activate=False):
+    zip_path = Path(zip_path).expanduser().resolve()
+    if themes.in_tracked_repo(ROOT, zip_path):
+        raise ValidationError(f'{zip_path} is inside the repository and not Git-ignored. Keep commercial packages in '
+                              'commercial-assets/ (ignored) or outside the repository.', code='package_in_repo')
+    with tempfile.TemporaryDirectory(dir=state.state_dir(ROOT, 'tmp')) as td:
+        info, folder = themes.extract_zip(zip_path, Path(td))
+        kind = info['kind']
+        with tempfile.TemporaryFile() as f:
+            themes.code_tarball(folder, f)
+            f.seek(0)
+            ws.site('sync-' + kind, project.slug, info['slug'], stdin=f)
+    h = info['headers']
+    ctx.out(f"Installed {kind} {info['slug']} {h.get('Version', '')} (sha256 {info['sha256'][:12]}…)")
+    if info.get('child_theme_of'):
+        ctx.out(f"note: child theme of {info['child_theme_of']}: the parent must be installed too")
+    if info['signals'].get('license_activation'):
+        ctx.out('note: package references licence/purchase-code activation: enter keys in wp-admin, never in files')
+    if activate:
+        ws.wp(project.slug, kind, 'activate', info['slug'])
+    record_dependency(project, {'type': kind, 'slug': info['slug'], 'version': h.get('Version'), 'source': 'commercial',
+                                'sha256': info['sha256'], 'license': h.get('License') or 'see vendor licence',
+                                'requires_php': h.get('Requires PHP'), 'requires_wp': h.get('Requires at least'),
+                                'redistributable': False}, ctx)
+    return info
+
+
+def install_wporg(ws, project, kind, slug, ctx, activate=False):
+    ids.validate_component(slug)
+    ws.wp(project.slug, kind, 'install', slug, *(['--activate'] if activate else []))
+    version = ws.wp_value(project.slug, kind, 'get', slug, '--field=version')
+    record_dependency(project, {'type': kind, 'slug': slug, 'version': version, 'source': 'wordpress.org',
+                                'license': 'GPL (wordpress.org)', 'redistributable': True}, ctx)
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_create(ctx, a):
+    classification = 'private' if a.private else 'portfolio'
+    existing = projects.resolve_optional(ROOT, a.slug)
+    if existing:
+        if existing.classification != classification:
+            raise ConflictError(f'{a.slug} already exists as a {existing.classification} project; classification is '
+                                'never changed by create', code='classification_mismatch')
+        if a.php and a.php != existing.php_runtime:
+            raise ConflictError(f'{a.slug} is configured for PHP {existing.php_runtime} in project.json')
+        project = existing
+        ids.validate_existing_slug(a.slug)
+    else:
+        ids.validate_slug(a.slug)
+        project = None
+    php = a.php or (project.php_runtime if project else projects.DEFAULT_PHP_RUNTIME)
+    ws = Workspace(ROOT, php=php)
+    if ws.site_exists(a.slug):
+        raise ConflictError(f'A local site {a.slug} already exists (generated/{ws.stack["name"]}/{a.slug}.conf). '
+                            'No changes made.', code='site_exists')
+    for other in runtime.STACKS:
+        if other != php and Workspace(ROOT, php=other).site_exists(a.slug):
+            raise ConflictError(f'{a.slug} already exists in the PHP {other} stack', code='site_exists')
+    builder = themes.adapter('builders', a.builder) if a.builder else None
+    if a.from_backup:
+        bundle = Path(a.from_backup).resolve()
+        meta = bundle / 'project.json'
+        if meta.is_file():
+            bclass = json.loads(meta.read_text()).get('classification')
+            if bclass and bclass != classification:
+                raise ConflictError(f'The backup belongs to a {bclass} project; creating it as {classification} would '
+                                    'change its privacy classification. Use the matching --private flag.',
+                                    code='classification_mismatch')
+        if json.loads((bundle / 'manifest.json').read_text()).get('slug') != a.slug:
+            raise ValidationError('The backup was made for a different site slug', code='slug_mismatch')
+    require_running(ws)
+    if not project:
+        project = projects.create(ROOT, a.slug, classification, title=a.title, php=a.php,
+                                  builder=a.builder)
+        ctx.out(f'Created {projects.WORKSPACES[classification]}/{a.slug}/ (project.json, brief.md, handoff.md)')
+    with state.lock(ROOT, f'runtime-{ws.stack["name"]}', wait=True), state.lock(ROOT, f'site-{a.slug}'):
+        url = ws.create(a.slug, title=a.title)
+        if a.from_backup:
+            ws.import_bundle(a.slug, a.from_backup)
+        for z in a.theme_zip or []:
+            install_zip(ws, project, z, ctx, activate=len(a.theme_zip) == 1 and not a.no_activate)
+        for z in a.plugin_zip or []:
+            install_zip(ws, project, z, ctx, activate=not a.no_activate)
+        for t in a.theme or []:
+            install_wporg(ws, project, 'theme', t, ctx, activate=len(a.theme) == 1 and not a.no_activate)
+        for p in a.plugin or []:
+            install_wporg(ws, project, 'plugin', p, ctx, activate=not a.no_activate)
+        if builder:
+            inst = builder.get('install') or {}
+            if inst.get('plugin'):
+                install_wporg(ws, project, 'plugin', inst['plugin'], ctx, activate=not a.no_activate)
+            elif inst.get('zip_required') and not (a.theme_zip or a.plugin_zip):
+                ctx.out(f"note: {builder['title']} is commercial: install the licensed package with "
+                        f"./wpctl install-package {a.slug} <zip>")
+            if not project.legacy:
+                project.data['builder'] = a.builder
+                project.save()
+    return {'site': a.slug, 'classification': classification, 'url': url, 'php': php,
+            'project': str(project.path.relative_to(ROOT))}
+
+
+def cmd_list(ctx, a):
+    rows = []
+    for p in projects.all_projects(ROOT):
+        ws = Workspace(ROOT, php=p.php_runtime)
+        rows.append({**p.summary(), 'local_site': ws.site_exists(p.slug), 'url': runtime.local_url(p.slug, p.php_runtime),
+                     'claim': (state.read_claim(ROOT, p.slug) or {}).get('owner'),
+                     'tested': bool((state.read_test_record(ROOT, p.slug) or {}).get('passed'))})
+    if not ctx.json:
+        for r in rows:
+            print(f"{r['slug']:<24} {r['classification']:<9} php {r['php_runtime']}  "
+                  f"{'site' if r['local_site'] else 'no site':<7} {'tested' if r['tested'] else 'untested':<8} "
+                  f"{r['claim'] or '-':<10} {r['path']}")
+    return {'projects': rows}
+
+
+def cmd_inspect(ctx, a):
+    project, ws = project_and_ws(a.slug)
+    result = {'project': project.summary(), 'local_url': runtime.local_url(a.slug, project.php_runtime),
+              'components': {}, 'dependencies': project.dependencies}
+    for kind in ('themes', 'plugins'):
+        for n in project.components.get(kind, []):
+            result['components'][n] = themes.analyse_source(project.path / n, kind[:-1])
+    if ws.site_exists(a.slug) and ws.running():
+        facts = ws.facts(a.slug)
+        result['site'] = {k: facts[k] for k in ('wp_version', 'home', 'active_theme')}
+        result['site']['plugins'] = facts['plugins']
+        result['site']['themes'] = facts['themes']
+        active = facts['active_theme']
+        if active:
+            result['site']['active_theme_details'] = ws.wp_json(a.slug, 'theme', 'get', active)
+        result['builders'] = themes.detect_builders(facts['plugins'], facts['themes'])
+        known = themes.load_adapters('themes')
+        result['theme_adapters'] = {t['name']: known[t['name']] for t in facts['themes'] if t['name'] in known}
+    else:
+        result['site'] = None
+        ctx.out('note: local site not running; showing project sources only')
+    php = project.php_runtime
+    compat = []
+    for d in project.dependencies:
+        if d.get('requires_php'):
+            try:
+                from orchestrator import versions
+                ok = versions.satisfies(php, '>=' + d['requires_php'])
+            except ValidationError:
+                ok = None
+            compat.append({'package': d['slug'], 'requires_php': d['requires_php'], 'runtime': php, 'ok': ok})
+    result['php_compatibility'] = compat
+    if not ctx.json:
+        print(json.dumps(result, indent=2, default=str))
+    return result
+
+
+def php_lint(project, ctx):
+    files = [p for p in project.path.rglob('*.php') if not any(x in p.parts for x in ('node_modules', 'vendor'))]
+    if not files:
+        return {'name': 'php-lint', 'passed': True, 'detail': 'no PHP files'}
+    image = f'php:{project.php_runtime}-cli'
+    rel = [str(p.relative_to(project.path)) for p in files]
+    script = 'for f in "$@"; do php -l "$f" >/dev/null || exit 1; done; for t in plugin-tests/*-test.php; do [ -e "$t" ] && { php "$t" || exit 1; }; done; exit 0'
+    r = subprocess.run(['docker', 'run', '--rm', '--network', 'none', '-v', f'{project.path}:/app:ro', '-w', '/app',
+                        image, 'sh', '-c', script, 'lint', *rel], capture_output=True, text=True)
+    detail = f'{len(rel)} files' if r.returncode == 0 else (r.stdout + r.stderr)[-800:].strip()
+    return {'name': f'php-lint+plugin-tests ({image})', 'passed': r.returncode == 0, 'detail': detail}
+
+
+def cmd_test(ctx, a):
+    project, ws = project_and_ws(a.slug)
+    if a.php and a.php not in projects.SUPPORTED_PHP_RUNTIMES:
+        raise ValidationError(f'Unsupported PHP version {a.php}')
+    runtime.require_site(ws, a.slug)
+    require_running(ws)
+    fingerprint = state.source_fingerprint(project.path)
+    checks = [php_lint(project if not a.php else projects.Project(ROOT, project.slug, project.classification,
+                                                                  {**project.data, 'local': {'php': a.php}}), ctx)]
+    try:
+        ws.wp(a.slug, 'core', 'verify-checksums', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        checks.append({'name': 'core-checksums', 'passed': True})
+    except subprocess.CalledProcessError as e:
+        checks.append({'name': 'core-checksums', 'passed': False, 'detail': (e.stdout or b'')[-300:].decode(errors='replace')})
+    status = migration._http_status(runtime.local_url(a.slug, project.php_runtime) + '/')
+    checks.append({'name': 'home-http', 'passed': status == 200, 'detail': f'HTTP {status}'})
+    if a.e2e:
+        env = dict(os.environ, WPCTL_LOCAL_PRIVATE='1' if project.private else '')
+        r = subprocess.run([str(ROOT / 'scripts/ci-e2e.sh'), '--no-provision', a.slug], env=env)
+        checks.append({'name': 'e2e', 'passed': r.returncode == 0, 'detail': f'exit {r.returncode}'})
+    facts = ws.facts(a.slug)
+    passed = all(c['passed'] for c in checks)
+    record = {'slug': a.slug, 'at': state.now(), 'passed': passed, 'e2e': bool(a.e2e), 'fingerprint': fingerprint,
+              'checks': checks, 'facts': facts, 'php_runtime': project.php_runtime}
+    if state.source_fingerprint(project.path) != fingerprint:
+        record['passed'] = False
+        checks.append({'name': 'sources-stable', 'passed': False, 'detail': 'sources changed during the test run'})
+    state.write_test_record(ROOT, a.slug, record)
+    for c in checks:
+        ctx.out(f"{'PASS' if c['passed'] else 'FAIL'}  {c['name']}  {c.get('detail', '')[:200]}")
+    if not record['passed']:
+        raise ValidationError(f'Tests failed for {a.slug}', code='tests_failed', details={'checks': checks})
+    return {'site': a.slug, 'passed': True, 'checks': checks}
+
+
+def cmd_backup(ctx, a):
+    project, ws = project_and_ws(a.slug)
+    runtime.require_site(ws, a.slug)
+    bid = state.now().replace('-', '').replace(':', '') + '-' + os.urandom(3).hex()
+    dest = ROOT / 'backups' / a.slug / bid
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    (ROOT / 'backups').chmod(0o700)
+    with state.lock(ROOT, f'site-{a.slug}'):
+        ws.export(a.slug, dest, extra_manifest={'classification': project.classification, 'slug': a.slug,
+                                                'backup_id': bid, 'created_at': state.now()})
+    return {'site': a.slug, 'backup_id': bid, 'path': str(dest)}
+
+
+def cmd_restore(ctx, a):
+    project, ws = project_and_ws(a.slug, mutate=True)
+    ids.validate_backup_id(a.backup)
+    src = ROOT / 'backups' / a.slug / a.backup
+    if not (src / 'manifest.json').is_file():
+        raise NotFoundError(f'No backup {a.backup} for {a.slug} (./wpctl backups are in backups/{a.slug}/)')
+    if not a.confirm_replace:
+        die('Restore replaces the local site\'s files and database. Pass --confirm-replace after review.')
+    with state.lock(ROOT, f'site-{a.slug}'):
+        pre = ws.import_bundle(a.slug, src)
+    return {'site': a.slug, 'restored': a.backup, 'pre_restore_backup': str(pre)}
+
+
+def cmd_package(ctx, a):
+    if a.format != 'portable':
+        raise UsageError('Only --format portable is supported')
+    project, ws = project_and_ws(a.slug)
+    runtime.require_site(ws, a.slug)
+    require_running(ws)
+    with state.lock(ROOT, f'site-{a.slug}'):
+        out, manifest = handover.package(ROOT, project, workspace=ws)
+    ctx.out(f'Client delivery package: {out}')
+    for n in manifest['excluded_commercial_packages']:
+        ctx.out(f'  excluded (licence): {n}')
+    return {'site': a.slug, 'package': str(out), 'excluded': manifest['excluded_commercial_packages']}
+
+
+def cmd_child_theme(ctx, a):
+    project = projects.resolve(ROOT, a.slug)
+    state.check_claim(ROOT, a.slug)
+    target = themes.scaffold_child_theme(project.path, a.parent, a.child, a.name, a.slug)
+    if not project.legacy:
+        comps = project.data.setdefault('components', {'themes': [], 'plugins': [], 'mu_plugins': False})
+        comps['themes'] = sorted(set(comps.get('themes', [])) | {target.name})
+        project.save()
+    ctx.out(f'Child theme scaffolded in {target.relative_to(ROOT)}. Sync with: ./wpctl sync-theme {a.slug} '
+            f'{target.relative_to(ROOT)}')
+    return {'site': a.slug, 'child_theme': target.name, 'path': str(target.relative_to(ROOT))}
+
+
+def cmd_adapters(ctx, a):
+    data = {k: themes.load_adapters(k) for k in ([a.kind] if a.kind else ['themes', 'builders', 'hosting'])}
+    if not ctx.json:
+        for kind, items in data.items():
+            print(f'[{kind}]')
+            for name, d in items.items():
+                print(f"  {name:<16} {d.get('title', '')} ({d.get('distribution', ', '.join(d.get('methods', [])))})")
+    return data
+
+
+def cmd_audit(ctx, a):
+    findings = sensitive.audit(ROOT, staged=a.staged)
+    for f in findings:
+        ctx.out(f"SENSITIVE  {f['path']}: {f['reason']}")
+    if findings:
+        raise ValidationError(f'{len(findings)} tracked file(s) look confidential. Remove them from the index '
+                              '(git rm --cached) and review history with a human; nothing was changed.',
+                              code='sensitive_files', details={'findings': findings})
+    ctx.out('No tracked confidential files found.')
+    return {'findings': []}
+
+
+def main(argv=None):
+    # Process-wide side effects live here, not at import time, so tests can load this module safely.
+    os.chdir(ROOT)
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(prog='wpctl', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--version', action='version', version=f'wpctl {VERSION}')
+    parser.add_argument('--json', action='store_true', help='print one JSON result object')
+    sub = parser.add_subparsers(dest='cmd', required=True, metavar='command')
+
+    def add(name, help_):
+        return sub.add_parser(name, help=help_, description=help_)
+
+    p = add('init', 'create local environment files'); p.add_argument('--php', choices=list(runtime.STACKS))
+    p = add('up', 'start (and build) the local stack'); p.add_argument('--php', choices=list(runtime.STACKS))
+    p = add('stop', 'stop the local stack (data kept)'); p.add_argument('--php', choices=list(runtime.STACKS))
+    p = add('status', 'show local stack containers'); p.add_argument('--php', choices=list(runtime.STACKS))
+    add('list', 'list portfolio and private projects')
+    p = add('create', 'create a project (if new) and its local WordPress site')
+    p.add_argument('slug', metavar='site-slug')
+    p.add_argument('--private', action='store_true', help='confidential client project under clients/')
+    p.add_argument('--title')
+    p.add_argument('--php', choices=list(runtime.STACKS), help='local PHP runtime matching the client host')
+    p.add_argument('--theme-zip', action='append', metavar='PATH', help='authorised theme ZIP (repeatable)')
+    p.add_argument('--plugin-zip', action='append', metavar='PATH', help='authorised plugin ZIP (repeatable)')
+    p.add_argument('--theme', action='append', metavar='SLUG', help='wordpress.org theme to install')
+    p.add_argument('--plugin', action='append', metavar='SLUG', help='wordpress.org plugin to install')
+    p.add_argument('--builder', help='page builder adapter (see ./wpctl adapters builders)')
+    p.add_argument('--no-activate', action='store_true', help='install packages without activating them')
+    p.add_argument('--from-backup', metavar='PATH', help='seed the new site from a wpctl backup/export of the same site')
+    p = add('wp', 'run WP-CLI for a site as its unprivileged user'); p.add_argument('slug'); p.add_argument('args', nargs=argparse.REMAINDER)
+    p = add('url', 'print the local URL of a site'); p.add_argument('slug')
+    p = add('inspect', 'analyse a project: theme architecture, dependencies, builders, PHP compatibility'); p.add_argument('slug')
+    p = add('test', 'run checks and record the tested state used by migrate'); p.add_argument('slug')
+    p.add_argument('--e2e', action='store_true', help='also run Playwright smoke and site tests'); p.add_argument('--php', help='lint with another PHP version')
+    p = add('export', 'export files + SQL + manifest (v0.2 format)'); p.add_argument('slug'); p.add_argument('destination')
+    p = add('import', 'replace a local site from an export'); p.add_argument('slug'); p.add_argument('bundle'); p.add_argument('--confirm-replace', action='store_true')
+    p = add('backup', 'back up a local site into backups/<site-slug>/<backup-id>'); p.add_argument('slug')
+    p = add('restore', 'restore a local site from a backup'); p.add_argument('slug'); p.add_argument('--backup', required=True); p.add_argument('--confirm-replace', action='store_true')
+    p = add('package', 'client delivery package'); p.add_argument('slug'); p.add_argument('--format', default='portable')
+    for c in ('sync-theme', 'sync-plugin'):
+        p = add(c, f'copy a reviewed local {c[5:]} into the site'); p.add_argument('slug'); p.add_argument('directory')
+    p = add('install-package', 'install an authorised theme/plugin ZIP into an existing site'); p.add_argument('slug'); p.add_argument('zip'); p.add_argument('--activate', action='store_true')
+    p = add('child-theme', 'scaffold a child theme in the project'); p.add_argument('slug'); p.add_argument('--parent', required=True); p.add_argument('--child'); p.add_argument('--name')
+    p = add('adapters', 'list theme, builder and hosting adapters'); p.add_argument('kind', nargs='?', choices=['themes', 'builders', 'hosting'])
+    p = add('claim', 'mark a site as owned by one coordinator'); p.add_argument('slug'); p.add_argument('--owner'); p.add_argument('--note', default='')
+    p = add('release', 'release a site claim'); p.add_argument('slug'); p.add_argument('--owner')
+    p = add('audit-secrets', 'report tracked confidential files (never rewrites history)'); p.add_argument('--staged', action='store_true')
+    p = add('maintenance-off', 'leave maintenance after reviewing a failed import'); p.add_argument('slug')
+    p = add('migrate', 'migration toolkit for external client hosting')
+    p.add_argument('action', choices=['inspect', 'plan', 'dry-run', 'apply', 'backups', 'delete-backup']); p.add_argument('slug'); p.add_argument('--target', required=True)
+    p.add_argument('--backup', metavar='NAME', help='delete-backup: the backup to remove, as listed by migrate backups')
+    p.add_argument('--facts-file'); p.add_argument('--strategy', choices=['fresh', 'code-only', 'selective'])
+    p.add_argument('--production-copy', metavar='BUNDLE')
+    p.add_argument('--db-upgrade', action='store_true', help='run core update-db after the code swap; dry-run and apply must agree')
+    a = parser.parse_args(argv)
+    ctx = Ctx(a)
+    if not ctx.json:
+        dispatch(ctx, a)
+        return
+    # JSON mode: everything else (progress, WP-CLI, Docker) goes to stderr at the file-descriptor level, so
+    # stdout carries exactly one JSON object even when child processes write to it.
+    sys.stdout.flush()
+    saved = os.dup(1)
+    os.dup2(2, 1)
+    try:
+        result = dispatch(ctx, a)
+    finally:
+        sys.stdout.flush()
+        os.dup2(saved, 1)
+        os.close(saved)
+    print(json.dumps({'status': 'success', 'command': a.cmd, **(result if isinstance(result, dict) else {})},
+                     indent=2, default=str))
+
+
+def dispatch(ctx, a):
+    php = getattr(a, 'php', None) or '8.5'
+    if a.cmd in ('init', 'up', 'stop', 'status'):
+        w = Workspace(ROOT, php=php)
+        if a.cmd == 'init':
+            return w.init()
+        if a.cmd == 'up':
+            with state.lock(ROOT, f"runtime-{w.stack['name']}"):
+                return w.compose('up', '-d', '--build')
+        if a.cmd == 'stop':
+            with state.lock(ROOT, f"runtime-{w.stack['name']}"):
+                return w.compose('stop')
+        return w.compose('ps')
+    if a.cmd == 'create':
+        return cmd_create(ctx, a)
+    if a.cmd == 'list':
+        return cmd_list(ctx, a)
+    if a.cmd == 'url':
+        project = projects.resolve(ROOT, a.slug)
+        print(runtime.local_url(a.slug, project.php_runtime))
+        return {'url': runtime.local_url(a.slug, project.php_runtime)}
+    if a.cmd == 'wp':
+        _, ws = project_and_ws(a.slug)
+        return ws.wp(a.slug, *a.args)
+    if a.cmd == 'inspect':
+        return cmd_inspect(ctx, a)
+    if a.cmd == 'test':
+        return cmd_test(ctx, a)
+    if a.cmd == 'export':
+        project, ws = project_and_ws(a.slug)
+        with state.lock(ROOT, f'site-{a.slug}'):
+            ws.export(a.slug, a.destination)
+        return {'site': a.slug, 'bundle': str(Path(a.destination).resolve())}
+    if a.cmd == 'import':
+        if not a.confirm_replace:
+            die('Full replacement deletes existing content/orders/users. Pass --confirm-replace only after review.')
+        project, ws = project_and_ws(a.slug, mutate=True)
+        meta = Path(a.bundle) / 'project.json'
+        if meta.is_file() and json.loads(meta.read_text()).get('classification') not in (None, project.classification):
+            raise ConflictError('The bundle belongs to a project with a different classification; refusing to import',
+                                code='classification_mismatch')
+        with state.lock(ROOT, f'site-{a.slug}'):
+            ws.import_bundle(a.slug, a.bundle)
+        return {'site': a.slug}
+    if a.cmd == 'backup':
+        return cmd_backup(ctx, a)
+    if a.cmd == 'restore':
+        return cmd_restore(ctx, a)
+    if a.cmd == 'package':
+        return cmd_package(ctx, a)
+    if a.cmd in ('sync-theme', 'sync-plugin'):
+        _, ws = project_and_ws(a.slug, mutate=True)
+        with state.lock(ROOT, f'site-{a.slug}'):
+            ws.sync_code(a.slug, a.directory, a.cmd.removeprefix('sync-'))
+        return {'site': a.slug}
+    if a.cmd == 'install-package':
+        project, ws = project_and_ws(a.slug, mutate=True)
+        with state.lock(ROOT, f'site-{a.slug}'):
+            info = install_zip(ws, project, a.zip, ctx, activate=a.activate)
+        return {'site': a.slug, 'installed': {k: info[k] for k in ('kind', 'slug', 'sha256')}}
+    if a.cmd == 'child-theme':
+        return cmd_child_theme(ctx, a)
+    if a.cmd == 'adapters':
+        return cmd_adapters(ctx, a)
+    if a.cmd == 'claim':
+        projects.resolve(ROOT, a.slug)
+        owner = a.owner or state.owner_from_env()
+        if not owner:
+            raise UsageError('Pass --owner or set WPCTL_OWNER (e.g. claude, codex, your name)')
+        c = state.set_claim(ROOT, a.slug, owner, a.note)
+        ctx.out(f'{a.slug} claimed by {owner}')
+        return {'site': a.slug, 'claim': c}
+    if a.cmd == 'release':
+        owner = a.owner or state.owner_from_env()
+        released = state.release_claim(ROOT, a.slug, owner)
+        return {'site': a.slug, 'released': released}
+    if a.cmd == 'audit-secrets':
+        return cmd_audit(ctx, a)
+    if a.cmd == 'maintenance-off':
+        _, ws = project_and_ws(a.slug, mutate=True)
+        return ws.site('maintenance-off', a.slug)
+    if a.cmd == 'migrate':
+        if a.action == 'inspect':
+            r = migration.inspect(ROOT, a.slug, a.target, facts_file=a.facts_file)
+        elif a.action == 'plan':
+            r = migration.plan(ROOT, a.slug, a.target, strategy=a.strategy)
+            ctx.out((migration.mig_dir(ROOT, a.slug, a.target) / 'plan.md').read_text())
+        elif a.action == 'dry-run':
+            if not a.production_copy:
+                raise UsageError('dry-run needs --production-copy <bundle> (an authorised, recent production copy)')
+            r = migration.dry_run(ROOT, a.slug, a.target, a.production_copy, db_upgrade=a.db_upgrade, out=ctx.out)
+            ctx.out(f"Dry run {'PASSED' if r['passed'] else 'FAILED'} "
+                    f"({'with' if r['db_upgrade'] else 'without'} --db-upgrade): "
+                    + ('; '.join(r['problems']) if r['problems'] else
+                       f"protected data unchanged, home HTTP {r['home_status']}"))
+            if r['warmup_changed']:
+                ctx.out(f"note: loading the production copy with its own code already changed: "
+                        f"{', '.join(r['warmup_changed'])} (not attributed to the new code)")
+        elif a.action == 'backups':
+            r = migration.list_backups(ROOT, a.slug, a.target)
+            ctx.out(f"Backups in {r['backup_dir']}:")
+            for b in r['backups']:
+                ctx.out(f"  {b['name']}  {'database dump present' if b['database'] else 'NO database dump'}")
+        elif a.action == 'delete-backup':
+            state.check_claim(ROOT, a.slug)
+            r = migration.delete_backup(ROOT, a.slug, a.target, a.backup)
+            ctx.out(f"Deleted {r['deleted']}")
+        else:
+            state.check_claim(ROOT, a.slug)
+            r = migration.apply(ROOT, a.slug, a.target, db_upgrade=a.db_upgrade, out=ctx.out)
+        if not ctx.json and a.action == 'inspect':
+            print(json.dumps(r, indent=2, default=str))
+        return r
+    raise UsageError(f'Unknown command {a.cmd}')
+
+
+def run(argv=None):
+    json_mode = '--json' in (argv if argv is not None else sys.argv[1:])
+    try:
+        main(argv)
+        return 0
+    except WpoError as e:
+        if json_mode:
+            print(json.dumps({'status': 'error', 'error': e.as_dict(), 'exit_code': e.exit_code}, indent=2, default=str))
+        else:
+            print(f'error: {e.message}', file=sys.stderr)
+        return e.exit_code
+    except subprocess.CalledProcessError as exc:
+        msg = f'Command failed (exit {exc.returncode}). Review preceding output; do not blindly retry destructive operations.'
+        if json_mode:
+            print(json.dumps({'status': 'error', 'error': {'code': 'command_failed', 'message': msg}, 'exit_code': 8}))
+        else:
+            print(msg, file=sys.stderr)
+        return 8
+
+
+if __name__ == '__main__':
+    sys.exit(run())

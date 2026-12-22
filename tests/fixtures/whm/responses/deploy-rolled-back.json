@@ -1,0 +1,15 @@
+{
+  "status": "rolled_back",
+  "protocol_version": "1.0",
+  "command": "deploy",
+  "site": "aurora-bakery",
+  "mode": "code-only",
+  "health_check": "failed",
+  "deployment_id": "dep-20261201-0002",
+  "backup_id": "20261201T100500Z-aurora-bakery-0a1b2c",
+  "error": {
+    "code": "health_check_failed",
+    "message": "Home page returned HTTP 500"
+  },
+  "exit_code": 7
+}

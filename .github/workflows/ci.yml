@@ -1,0 +1,77 @@
+# Fast static checks (~1–2 min). Test-only: no deployment, no production secrets, fictional data only.
+# The slow Docker/browser suite lives in e2e.yml and runs only when site-affecting files change.
+# Private client projects (clients/) are Git-ignored and never reach this workflow.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
+      - 'examples/**'
+      - 'projects/*/brief.md'
+      - 'projects/*/plan.md'
+      - 'projects/*/content.md'
+      - 'projects/*/design.md'
+      - 'projects/*/review.md'
+      - 'projects/*/handoff.md'
+  pull_request:
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
+      - 'examples/**'
+      - 'projects/*/brief.md'
+      - 'projects/*/plan.md'
+      - 'projects/*/content.md'
+      - 'projects/*/design.md'
+      - 'projects/*/review.md'
+      - 'projects/*/handoff.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Static checks and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: No confidential files tracked (clients/, dumps, keys, env files, bundles)
+        run: ./wpctl audit-secrets
+
+      - name: Toolkit unit tests (Python 3.12, tomllib)
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Codex adapters in sync with .claude definitions
+        run: python3 scripts/sync-agent-definitions.py --check
+
+      - name: Shell syntax
+        run: |
+          bash -n docker/entrypoint.sh
+          bash -n docker/site-admin
+          find projects scripts -name '*.sh' -print0 | xargs -0 -r -n1 bash -n
+          python3 -m py_compile wpctl orchestrator/*.py scripts/*.py docker/site-files.py
+
+      - name: Compose files are valid
+        run: |
+          printf 'MYSQL_ROOT_PASSWORD=ci-placeholder\n' > "$RUNNER_TEMP/local.env"
+          docker compose --env-file "$RUNNER_TEMP/local.env" -f compose.local.yml config -q
+          for v in 8.4:8084:php84 8.3:8083:php83 8.2:8082:php82; do
+            IFS=: read -r php port stack <<< "$v"
+            WP_PHP_VERSION=$php WP_HTTP_PORT=$port WP_STACK=$stack docker compose --env-file "$RUNNER_TEMP/local.env" -f compose.local.yml config -q
+          done
+
+      - name: PHP 8.5 lint and plugin validator tests
+        run: |
+          docker run --rm -v "$PWD:/app:ro" -w /app php:8.5-cli sh -euc '
+            find docker projects -name "*.php" -print0 | xargs -0 -n1 php -l > /dev/null
+            for t in projects/*/plugin-tests/*-test.php; do [ -e "$t" ] && php "$t"; done
+          '

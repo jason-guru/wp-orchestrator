@@ -1,0 +1,23 @@
+{
+  "name": "bricks",
+  "title": "Bricks",
+  "distribution": "commercial",
+  "install": {
+    "zip_required": true,
+    "package_folder": "bricks"
+  },
+  "detect": [
+    "bricks"
+  ],
+  "capabilities": {
+    "wp_cli_content": false,
+    "export": "Layouts stored in post meta; templates export/import as JSON in the UI",
+    "programmatic_layouts": "Template JSON import"
+  },
+  "licensing": "Per-site/lifetime licences from the vendor; licence key stored in site options, never in the repository.",
+  "unsupported": [
+    "CLI layout editing"
+  ],
+  "facts_verified": false,
+  "verify_note": "Facts are a starting point, not verified for any specific release: check the vendor's current documentation, changelog and licence before relying on them."
+}

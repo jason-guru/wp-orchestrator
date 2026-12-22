@@ -1,0 +1,34 @@
+{
+  "name": "kadence",
+  "title": "Kadence",
+  "distribution": "wordpress.org",
+  "install": {
+    "theme": "kadence"
+  },
+  "architecture": "classic (customizer) with deep block editor integration",
+  "companion_plugins": [
+    {
+      "slug": "kadence-blocks",
+      "purpose": "Block library (optional)",
+      "distribution": "wordpress.org"
+    },
+    {
+      "slug": "kadence-starter-templates",
+      "purpose": "Starter templates (optional)",
+      "distribution": "wordpress.org"
+    }
+  ],
+  "premium_addon": "Kadence Pro (commercial)",
+  "customization": [
+    "child theme",
+    "kadence_* hooks",
+    "customizer",
+    "Kadence Blocks"
+  ],
+  "demo_import": "Starter Templates plugin",
+  "detect": [
+    "kadence"
+  ],
+  "facts_verified": false,
+  "verify_note": "Facts are a starting point, not verified for any specific release: check the vendor's current documentation, changelog and licence before relying on them."
+}

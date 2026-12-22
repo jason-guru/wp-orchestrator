@@ -1,0 +1,29 @@
+{
+  "name": "elementor",
+  "title": "Elementor",
+  "distribution": "wordpress.org",
+  "install": {
+    "plugin": "elementor"
+  },
+  "pro": {
+    "slug": "elementor-pro",
+    "distribution": "commercial",
+    "note": "Pro needs a licence and is installed from the vendor's package"
+  },
+  "detect": [
+    "elementor",
+    "elementor-pro"
+  ],
+  "capabilities": {
+    "wp_cli_content": "Elementor registers `wp elementor` commands (e.g. flush CSS, library import); verify on the installed version",
+    "export": "Layouts are JSON in post meta (_elementor_data); portable with the database. Run a CSS flush after URL changes.",
+    "programmatic_layouts": "Templates can be imported as JSON through the library; complex layouts are usually built in the editor"
+  },
+  "unsupported": [
+    "Editing layouts through block markup",
+    "Pro widgets without an active Pro licence",
+    "Reliable automated visual editing: use browser automation or the editor"
+  ],
+  "facts_verified": false,
+  "verify_note": "Facts are a starting point, not verified for any specific release: check the vendor's current documentation, changelog and licence before relying on them."
+}

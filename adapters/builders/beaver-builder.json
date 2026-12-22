@@ -1,0 +1,22 @@
+{
+  "name": "beaver-builder",
+  "title": "Beaver Builder (Lite)",
+  "distribution": "wordpress.org",
+  "install": {
+    "plugin": "beaver-builder-lite-version"
+  },
+  "detect": [
+    "beaver-builder-lite-version",
+    "bb-plugin"
+  ],
+  "capabilities": {
+    "wp_cli_content": false,
+    "export": "Layouts in post meta; templates via the UI",
+    "programmatic_layouts": "Saved templates"
+  },
+  "unsupported": [
+    "CLI layout editing"
+  ],
+  "facts_verified": false,
+  "verify_note": "Facts are a starting point, not verified for any specific release: check the vendor's current documentation, changelog and licence before relying on them."
+}

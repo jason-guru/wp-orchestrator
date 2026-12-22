@@ -1,0 +1,11 @@
+{
+  "name": "cpanel",
+  "title": "cPanel shared hosting",
+  "methods": [
+    "portable-package",
+    "migration-plugin",
+    "manual",
+    "ssh-wpcli"
+  ],
+  "automation": "Guided only. If the plan includes SSH and WP-CLI, use ssh-wpcli; otherwise File Manager/phpMyAdmin per the installation guide. No cPanel API integration is implemented."
+}

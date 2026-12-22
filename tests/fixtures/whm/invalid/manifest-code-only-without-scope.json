@@ -1,0 +1,67 @@
+{
+  "protocol": "whm-deployment",
+  "schema_version": "1.0",
+  "deployment_id": "dep-20261201-0002",
+  "created_at": "2026-12-01T10:00:00Z",
+  "generator": {
+    "name": "wp-orchestrator",
+    "version": "0.3.0"
+  },
+  "site": {
+    "slug": "aurora-bakery",
+    "classification": "portfolio",
+    "requested_domain": null,
+    "title": "Aurora Bakery (fictional)"
+  },
+  "deployment_mode": "code-only",
+  "wordpress": {
+    "version": "7.2",
+    "table_prefix": "wp_",
+    "active_theme": "aurora",
+    "themes": [
+      {
+        "slug": "aurora",
+        "version": "1.0.0",
+        "active": true,
+        "source": "bundled"
+      }
+    ],
+    "plugins": [
+      {
+        "slug": "woocommerce",
+        "version": "10.4.0",
+        "active": true,
+        "source": "wordpress.org"
+      }
+    ],
+    "woocommerce": {
+      "used": true,
+      "version": "10.4.0"
+    }
+  },
+  "requirements": {
+    "php": ">=8.2",
+    "database": {
+      "engine": "mysql",
+      "version": ">=8.0"
+    }
+  },
+  "files": {
+    "wordpress-files.tar.gz": {
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "size": 512
+    },
+    "requirements.json": {
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "size": 100
+    }
+  },
+  "security": {
+    "contains_personal_data": false,
+    "search_indexing": true
+  },
+  "post_deploy": {
+    "db_upgrade": false,
+    "flush_rewrite_rules": true
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wp-orchestrator.invalid/schemas/whm-deployment/1.0/response.schema.json",
+  "title": "Receiving host structured response 1.0",
+  "type": "object",
+  "required": ["status", "protocol_version"],
+  "properties": {
+    "status": {"type": "string", "enum": ["success", "failed", "rolled_back", "rejected", "pending_approval", "error"]},
+    "protocol_version": {"const": "1.0"},
+    "command": {"type": "string"},
+    "site": {"$ref": "common.schema.json#/$defs/slug"},
+    "url": {"type": "string"},
+    "classification": {"$ref": "common.schema.json#/$defs/classification"},
+    "mode": {"type": "string", "enum": ["fresh", "code-only", "full-replace"]},
+    "ssl": {"type": "string", "enum": ["active", "not_configured", "expiring", "missing", "unchecked"]},
+    "dns": {"type": "string", "enum": ["resolved", "unresolved", "unchecked"]},
+    "health_check": {"type": "string", "enum": ["passed", "failed", "skipped"]},
+    "deployment_id": {"type": "string"},
+    "backup_id": {"type": ["string", "null"]},
+    "upload_id": {"type": "string"},
+    "warnings": {"type": "array", "items": {"type": "string"}},
+    "checks": {"type": "array", "items": {
+      "type": "object", "required": ["name", "passed"],
+      "properties": {"name": {"type": "string"}, "passed": {"type": "boolean"}, "detail": {"type": "string"}}
+    }},
+    "error": {
+      "type": "object", "required": ["code", "message"],
+      "properties": {"code": {"type": "string"}, "message": {"type": "string"}, "details": {"type": "object"}}
+    },
+    "exit_code": {"type": "integer"},
+    "data": {}
+  }
+}

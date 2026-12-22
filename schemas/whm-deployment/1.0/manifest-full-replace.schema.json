@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wp-orchestrator.invalid/schemas/whm-deployment/1.0/manifest-full-replace.schema.json",
+  "title": "Deployment manifest 1.0 (full-replace)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "schema_version", "deployment_id", "created_at", "generator", "site", "deployment_mode", "source", "wordpress", "requirements", "files"],
+  "properties": {
+    "protocol": {"const": "whm-deployment"},
+    "schema_version": {"const": "1.0"},
+    "deployment_id": {"$ref": "common.schema.json#/$defs/deployment_id"},
+    "created_at": {"$ref": "common.schema.json#/$defs/timestamp"},
+    "generator": {"$ref": "common.schema.json#/$defs/generator"},
+    "site": {"$ref": "common.schema.json#/$defs/site"},
+    "deployment_mode": {"const": "full-replace"},
+    "source": {
+      "type": "object", "additionalProperties": false, "required": ["url"],
+      "properties": {"url": {"$ref": "common.schema.json#/$defs/origin_url"}}
+    },
+    "wordpress": {"$ref": "common.schema.json#/$defs/wordpress"},
+    "requirements": {"$ref": "common.schema.json#/$defs/requirements_summary"},
+    "files": {
+      "type": "object", "additionalProperties": false,
+      "required": ["wordpress-files.tar.gz", "database.sql", "requirements.json"],
+      "properties": {
+        "wordpress-files.tar.gz": {"$ref": "common.schema.json#/$defs/file_entry"},
+        "database.sql": {"$ref": "common.schema.json#/$defs/file_entry"},
+        "requirements.json": {"$ref": "common.schema.json#/$defs/file_entry"}
+      }
+    },
+    "security": {"$ref": "common.schema.json#/$defs/security"},
+    "post_deploy": {"$ref": "common.schema.json#/$defs/post_deploy"}
+  }
+}

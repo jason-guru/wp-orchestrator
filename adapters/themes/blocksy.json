@@ -1,0 +1,28 @@
+{
+  "name": "blocksy",
+  "title": "Blocksy",
+  "distribution": "wordpress.org",
+  "install": {
+    "theme": "blocksy"
+  },
+  "architecture": "classic (customizer) with block editor support",
+  "companion_plugins": [
+    {
+      "slug": "blocksy-companion",
+      "purpose": "Extensions and starter sites (optional)",
+      "distribution": "wordpress.org"
+    }
+  ],
+  "premium_addon": "Blocksy Companion Pro (commercial)",
+  "customization": [
+    "child theme",
+    "blocksy:* hooks",
+    "customizer"
+  ],
+  "demo_import": "Blocksy Companion starter sites",
+  "detect": [
+    "blocksy"
+  ],
+  "facts_verified": false,
+  "verify_note": "Facts are a starting point, not verified for any specific release: check the vendor's current documentation, changelog and licence before relying on them."
+}

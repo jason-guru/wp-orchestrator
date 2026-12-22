@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "slug": "fitness",
+  "url": "http://fitness.localhost:8080",
+  "sha256": {
+    "files.tar.gz": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "db.sql": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "admin-only",
+  "title": "Only WordPress administrator access",
+  "methods": [
+    "migration-plugin",
+    "manual"
+  ],
+  "automation": "Guided only: an authorised migration plugin or manual steps in wp-admin. Code-only updates by uploading theme/plugin ZIPs in wp-admin when file editing is allowed."
+}

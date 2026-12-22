@@ -1,0 +1,37 @@
+{
+  "name": "avada",
+  "title": "Avada",
+  "distribution": "commercial",
+  "marketplace": "ThemeForest",
+  "install": {
+    "zip_required": true,
+    "package_folder": "Avada"
+  },
+  "architecture": "classic theme with its own page builder",
+  "companion_plugins": [
+    {
+      "slug": "fusion-core",
+      "purpose": "Avada Core (bundled with the theme package)",
+      "distribution": "bundled"
+    },
+    {
+      "slug": "fusion-builder",
+      "purpose": "Avada Builder (bundled with the theme package)",
+      "distribution": "bundled"
+    }
+  ],
+  "customization": [
+    "child theme (vendor provides one)",
+    "documented hooks/filters",
+    "Avada global options",
+    "Avada Builder layouts"
+  ],
+  "demo_import": "Avada setup wizard (needs product registration on the vendor's terms)",
+  "licensing": "One licence per end product/site under the marketplace licence; registration/updates are tied to the purchase. Never share or bypass purchase codes.",
+  "detect": [
+    "Avada",
+    "avada"
+  ],
+  "facts_verified": false,
+  "verify_note": "Facts are a starting point, not verified for any specific release: check the vendor's current documentation, changelog and licence before relying on them."
+}

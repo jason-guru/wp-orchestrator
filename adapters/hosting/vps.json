@@ -1,0 +1,9 @@
+{
+  "name": "vps",
+  "title": "Linux VPS (SSH + WP-CLI)",
+  "methods": [
+    "ssh-wpcli",
+    "portable-package"
+  ],
+  "automation": "Code-only updates over SSH with WP-CLI are implemented (wpctl migrate). Full moves use the portable package and its guide."
+}

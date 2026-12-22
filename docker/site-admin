@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 027
+cmd=${1:?command}; slug=${2:?site slug}; shift 2
+[[ $slug =~ ^[a-z][a-z0-9-]{0,23}$ ]] || { echo 'Invalid site slug' >&2; exit 2; }
+user="wp-$slug"; dir="/srv/wp/sites/$slug"; meta="/srv/wp/pools/$slug.meta"
+# root-owned registry; all commands that handle site content drop privileges first.
+as_site() { setpriv --reuid="$user" --regid="$user" --clear-groups env HOME="$dir/private" WP_CLI_CACHE_DIR="$dir/private/cache" "$@"; }
+ensure_user() {
+  local uid=$1
+  [[ $uid =~ ^[0-9]{5}$ ]] && (( uid >= 20000 && uid <= 59999 )) || exit 2
+  if id "$user" >/dev/null 2>&1; then
+    [[ $(id -u "$user") == "$uid" && $(id -g "$user") == "$uid" ]] || exit 3
+  else
+    groupadd -g "$uid" "$user"
+    useradd -M -u "$uid" -g "$uid" -d "$dir/private" -s /usr/sbin/nologin "$user"
+  fi
+}
+wp_site() { as_site wp --path="$dir/public" "$@"; }
+case "$cmd" in
+  ensure-user) ensure_user "$1" ;;
+  create)
+    db=$1; host=$2; mode=$3; url=$4
+    [[ ! -e "$dir" && ! -e "$meta" ]] || { echo 'Site already exists or incomplete: inspect manually' >&2; exit 3; }
+    uid=20000
+    while getent passwd "$uid" >/dev/null || getent group "$uid" >/dev/null; do uid=$((uid+1)); done
+    ensure_user "$uid"
+    install -d -o root -g root -m 0755 "$dir"
+    install -d -o "$user" -g "$user" -m 2750 "$dir/public"
+    # Give nginx UID 33 read/traverse rights without putting any site in the nginx group.
+    setfacl -m u:33:rx,d:u:33:rx,d:g::rx,d:o::---,d:m::rx "$dir/public"
+    install -d -o "$user" -g "$user" -m 0700 "$dir/private"
+    php /usr/local/lib/wp-toolkit/write-config.php "$slug" "$db" "$host" "$mode" "$url"
+    chown "$user:$user" "$dir/wp-config.php"
+    # Use the WordPress core bundled in the official image; never execute it as root.
+    as_site cp -R /usr/src/wordpress/. "$dir/public/"
+    # The official image ships an env-driven sample config; it must never be web-reachable.
+    # (wp-config-sample.php is a checksummed core file, so it stays; nginx denies it.)
+    as_site rm -f "$dir/public/wp-config-docker.php"
+    as_site python3 /usr/local/lib/wp-toolkit/site-files.py normalize "$dir/public"
+    printf '%s %s\n' "$slug" "$uid" > "$meta"
+    cat > "/srv/wp/pools/$slug.conf" <<POOL
+[$slug]
+user = $user
+group = $user
+listen = /srv/wp/run/$slug.sock
+listen.owner = root
+listen.group = www-data
+listen.mode = 0660
+pm = ondemand
+pm.max_children = 2
+pm.process_idle_timeout = 15s
+pm.max_requests = 500
+clear_env = yes
+catch_workers_output = yes
+security.limit_extensions = .php
+php_admin_value[session.save_path] = $dir/private
+php_admin_value[upload_tmp_dir] = $dir/private
+php_admin_value[sys_temp_dir] = $dir/private
+POOL
+    php-fpm -t -y /etc/wp-fpm.conf
+    kill -USR2 1
+    ;;
+  wp) wp_site "$@" ;;
+  export-files) as_site tar -C "$dir/public" --exclude='./wp-config.php' --exclude='./.maintenance' --exclude='./wp-content/cache' -czf - . ;;
+  # The image's client is mariadb-dump: it never dumps tablespaces by default, and WP-CLI 3 rewrites
+  # --no-tablespaces into an option mariadb-dump rejects ("unknown variable 'tablespaces='").
+  export-db) wp_site --skip-plugins --skip-themes db export - --add-drop-table --single-transaction ;;
+  # For deployment/handover bundles: no triggers/routines/events (receiving hosts refuse them).
+  export-db-portable) wp_site --skip-plugins --skip-themes db export - --add-drop-table --single-transaction --skip-triggers --skip-routines --skip-events ;;
+  import-files) as_site python3 /usr/local/lib/wp-toolkit/site-files.py import "$dir/public" "$dir/private" ;;
+  sync-theme|sync-plugin) as_site python3 /usr/local/lib/wp-toolkit/site-files.py "${cmd#sync-}" "$dir/public" "$dir/private" "$1" ;;
+  import-db) wp_site --skip-plugins --skip-themes db import - ;;
+  maintenance-on) touch "/srv/wp/run/$slug.maintenance" ;;
+  maintenance-off) rm -f "/srv/wp/run/$slug.maintenance" ;;
+  *) echo 'Unknown site-admin command' >&2; exit 2;;
+esac

@@ -1,0 +1,36 @@
+{
+  "name": "woodmart",
+  "title": "WoodMart",
+  "distribution": "commercial",
+  "marketplace": "ThemeForest",
+  "install": {
+    "zip_required": true,
+    "package_folder": "woodmart"
+  },
+  "architecture": "classic WooCommerce theme; works with WPBakery or Elementor",
+  "companion_plugins": [
+    {
+      "slug": "woodmart-core",
+      "purpose": "WoodMart Core (bundled, required for theme features)",
+      "distribution": "bundled"
+    },
+    {
+      "slug": "woocommerce",
+      "purpose": "Shop",
+      "distribution": "wordpress.org"
+    }
+  ],
+  "customization": [
+    "child theme (vendor provides one)",
+    "woodmart_* hooks",
+    "theme settings",
+    "builder layouts"
+  ],
+  "demo_import": "WoodMart dummy content importer (requires activation)",
+  "licensing": "Marketplace licence per end product; activation tied to the purchase.",
+  "detect": [
+    "woodmart"
+  ],
+  "facts_verified": false,
+  "verify_note": "Facts are a starting point, not verified for any specific release: check the vendor's current documentation, changelog and licence before relying on them."
+}

@@ -1,0 +1,33 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(sudo:*)",
+      "Bash(su:*)",
+      "Bash(ssh:*)",
+      "Bash(scp:*)",
+      "Bash(sftp:*)",
+      "Bash(rsync:*)",
+      "Bash(docker context use:*)",
+      "Bash(docker context create:*)",
+      "Bash(docker volume prune:*)",
+      "Bash(docker system prune:*)",
+      "Bash(docker compose down -v:*)",
+      "Read(./.env.local)",
+      "Read(./private/**)",
+      "Read(./bundles/**)",
+      "Read(./backups/**)",
+      "Bash(./wpctl migrate apply:*)",
+      "Bash(wpctl migrate apply:*)",
+      "Bash(wpctl migrate delete-backup:*)",
+      "Bash(wpctl migrate backups:*)",
+      "Bash(./wpctl migrate delete-backup:*)",
+      "Bash(./wpctl migrate backups:*)",
+      "Bash(./wpctl --json migrate apply:*)",
+      "Bash(./wpctl --json migrate delete-backup:*)",
+      "Bash(./wpctl --json migrate backups:*)",
+      "Read(./.env.migrate.*)",
+      "Read(./commercial-assets/**)",
+      "Read(~/.ssh/**)"
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "status": "rejected",
+  "protocol_version": "1.0",
+  "command": "deploy",
+  "error": {
+    "code": "authorization_required",
+    "message": "full-replace requires an operator approval id"
+  },
+  "exit_code": 6
+}

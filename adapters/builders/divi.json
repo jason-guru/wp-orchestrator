@@ -1,0 +1,25 @@
+{
+  "name": "divi",
+  "title": "Divi",
+  "distribution": "commercial",
+  "install": {
+    "zip_required": true,
+    "package_folder": "Divi"
+  },
+  "detect": [
+    "Divi",
+    "divi-builder"
+  ],
+  "capabilities": {
+    "wp_cli_content": false,
+    "export": "Layouts are shortcodes in post content (Divi 4) or the newer format in Divi 5; portable with the database; Divi Library export via the UI",
+    "programmatic_layouts": "Divi Library JSON import through the UI or browser automation"
+  },
+  "licensing": "Elegant Themes membership; API key per account. Never store the key in the repository.",
+  "unsupported": [
+    "Headless/CLI layout editing",
+    "Divi theme folder name 'Divi' is outside the bundle format's lower-case component rule: move Divi with full bundles or a handover package, not code-only"
+  ],
+  "facts_verified": false,
+  "verify_note": "Facts are a starting point, not verified for any specific release: check the vendor's current documentation, changelog and licence before relying on them."
+}

@@ -1,0 +1,25 @@
+{
+  "name": "flatsome",
+  "title": "Flatsome",
+  "distribution": "commercial",
+  "marketplace": "ThemeForest",
+  "install": {
+    "zip_required": true,
+    "package_folder": "flatsome"
+  },
+  "architecture": "classic WooCommerce theme with built-in UX Builder",
+  "companion_plugins": [],
+  "customization": [
+    "child theme (vendor provides one)",
+    "flatsome_* hooks",
+    "theme options",
+    "UX Builder blocks"
+  ],
+  "demo_import": "Flatsome setup wizard",
+  "licensing": "Marketplace licence per end product; registration for updates.",
+  "detect": [
+    "flatsome"
+  ],
+  "facts_verified": false,
+  "verify_note": "Facts are a starting point, not verified for any specific release: check the vendor's current documentation, changelog and licence before relying on them."
+}

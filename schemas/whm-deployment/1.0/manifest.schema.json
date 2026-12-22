@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wp-orchestrator.invalid/schemas/whm-deployment/1.0/manifest.schema.json",
+  "title": "Deployment manifest 1.0 (any mode)",
+  "description": "Dispatches on deployment_mode to the mode-specific schema.",
+  "type": "object",
+  "required": ["protocol", "schema_version", "deployment_mode"],
+  "properties": {"deployment_mode": {"enum": ["fresh", "code-only", "full-replace"]}},
+  "allOf": [
+    {"if": {"properties": {"deployment_mode": {"const": "fresh"}}}, "then": {"$ref": "manifest-fresh.schema.json"}},
+    {"if": {"properties": {"deployment_mode": {"const": "code-only"}}}, "then": {"$ref": "manifest-code-only.schema.json"}},
+    {"if": {"properties": {"deployment_mode": {"const": "full-replace"}}}, "then": {"$ref": "manifest-full-replace.schema.json"}}
+  ]
+}

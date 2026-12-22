@@ -1,0 +1,29 @@
+{
+  "name": "astra",
+  "title": "Astra",
+  "distribution": "wordpress.org",
+  "install": {
+    "theme": "astra"
+  },
+  "architecture": "classic (customizer) with block editor support",
+  "companion_plugins": [
+    {
+      "slug": "astra-sites",
+      "purpose": "Starter templates / demo import (optional)",
+      "distribution": "wordpress.org"
+    }
+  ],
+  "premium_addon": "Astra Pro (commercial plugin, licence key required)",
+  "customization": [
+    "child theme",
+    "astra_* action/filter hooks",
+    "customizer settings",
+    "block editor patterns"
+  ],
+  "demo_import": "Starter Templates plugin (network download; ask before installing)",
+  "detect": [
+    "astra"
+  ],
+  "facts_verified": false,
+  "verify_note": "Facts are a starting point, not verified for any specific release: check the vendor's current documentation, changelog and licence before relying on them."
+}
