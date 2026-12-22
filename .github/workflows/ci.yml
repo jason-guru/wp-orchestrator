@@ -73,5 +73,5 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/app:ro" -w /app php:8.5-cli sh -euc '
             find docker projects -name "*.php" -print0 | xargs -0 -n1 php -l > /dev/null
-            for t in projects/*/plugin-tests/*-test.php; do [ -e "$t" ] && php "$t"; done
+            for t in projects/*/plugin-tests/*-test.php; do [ -e "$t" ] || continue; php "$t"; done
           '
